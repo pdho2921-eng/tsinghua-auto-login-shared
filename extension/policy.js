@@ -38,16 +38,25 @@
     return 'other';
   }
   function authApplication(text = '') {
-    return text.replace(/[\uE000-\uF8FF]/g, '').match(/您即将登录\s*[:：]?\s*(网络学堂2018|清华大学信息门户|WEBVPN)(?=\s|$|[.。…])/)?.[1] || null;
+    // Mac only. The portal tile says 本科生选课, but SSO names the parent application.
+    const clean = text.replace(/[\uE000-\uF8FF]/g, '');
+    if (!globalThis.THUPlatform?.isWindows && /您即将登录\s*[:：]?\s*综合教务系统[^\S\r\n]*(?:\r?\n|$)/.test(clean)) return '综合教务系统';
+    return clean.match(/您即将登录\s*[:：]?\s*(网络学堂2018|清华大学信息门户|WEBVPN)(?=\s|$|[.。…])/)?.[1] || null;
   }
   function authSite(text = '') {
     const application = authApplication(text);
     return application ? (application === '网络学堂2018' ? 'learn' : 'info') : null;
   }
-  const submitAction = snapshot => authApplication(snapshot.applicationText) === 'WEBVPN' ? 'submit-webvpn' : 'submit';
+  function submitAction(snapshot) {
+    const application = authApplication(snapshot.applicationText);
+    if (application === '综合教务系统') return 'submit-academic';
+    return application === 'WEBVPN' ? 'submit-webvpn' : 'submit';
+  }
   const infoLoginURL = value => trustedURL(value)?.hostname === 'webvpn.tsinghua.edu.cn' && kind(value) === 'info'
     ? WEBVPN.slice(0, -1) + VPN_INFO_PREFIX + '/f/redirectLoginUrl?type=u' : SITES.info.login;
   function restartURL(value, site, applicationText = '') {
+    // The original form carries the school's return destination. Never replay /check.
+    if (site === 'info' && authApplication(applicationText) === '综合教务系统') return kind(value) === 'form' ? value : null;
     if (site === 'info' && ((trustedURL(value)?.hostname === 'webvpn.tsinghua.edu.cn' && kind(value) !== 'other') || authApplication(applicationText) === 'WEBVPN')) return WEBVPN;
     return SITES[site]?.home;
   }
@@ -94,13 +103,15 @@
     const decision = submission({...snapshot, username: '', passwordReady: false});
     return decision === 'waiting-for-fill' && snapshot.userEdited ? 'manual-input' : decision;
   }
+  const actionPages = {'expired-link': ['learn'], 'entry-login': ['entry'], 'info-login': ['info'],
+    'mail-confirm': ['mail-app'], 'mail-relogin': ['mail-app'], submit: ['form', 'mail-login'], 'submit-webvpn': ['form']};
+  if (!globalThis.THUPlatform?.isWindows) actionPages['submit-academic'] = ['form'];
   function actionAllowed(page, action) {
-    return ({'expired-link': ['learn'], 'entry-login': ['entry'], 'info-login': ['info'],
-      'mail-confirm': ['mail-app'], 'mail-relogin': ['mail-app'], submit: ['form', 'mail-login'], 'submit-webvpn': ['form']})[action]?.includes(page) || false;
+    return Object.hasOwn(actionPages, action) && actionPages[action].includes(page);
   }
   function claim(state, action, now) {
     if (!state || state.status !== 'running' || state.expires <= now) return null;
-    if (!['expired-link', 'entry-login', 'info-login', 'mail-confirm', 'mail-relogin', 'submit', 'submit-webvpn'].includes(action) || state.steps[action]) return null;
+    if (!Object.hasOwn(actionPages, action) || state.steps[action]) return null;
     return {...state, steps: {...state.steps, [action]: true}};
   }
   const api = {HOME, SITES, WEBVPN, kind, authApplication, authSite, submitAction, infoLoginURL, restartURL, siteFor, isLearnApplication, credentialFor, automaticAllowed, submission, filling, expiredLoginTarget, actionAllowed, claim};

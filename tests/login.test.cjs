@@ -63,16 +63,18 @@ function storage(seed = {}) {
 }
 function background(local = storage({username: 'test-user', mailUsername: 'test-user', automatic: true}), session = storage(), tabContext = null, tabURL = null, isWindows = false) {
   const event = {addListener() {}};
-  let click;
+  let click, update, close;
   const navigations = [], created = [], removed = [];
   const context = vm.createContext({THU: policy, THUPlatform: {isWindows}, THUCredentials: require('../extension/credentials.js'), importScripts() {}, Date, Promise,
     chrome: {storage: {local, session}, runtime: {id: 'test-extension', getURL: file => `chrome-extension://test-extension/${file}`, onMessage: event, onInstalled: event, async openOptionsPage() {}},
       alarms: {onAlarm: event},
       action: {onClicked: {addListener(fn) { click = fn; }}, async setBadgeText() {}, async setTitle() {}},
-      tabs: {onRemoved: event, async get(id) {return {id, url: tabURL};}, async sendMessage() { return tabContext; }, async create(data) { created.push(data); return {id: 99}; },
+      tabs: {onRemoved: {addListener(fn) {close = fn;}}, onUpdated: {addListener(fn) {update = fn;}}, async get(id) {return {id, url: tabURL};}, async sendMessage() { return tabContext; }, async create(data) { created.push(data); return {id: 99}; },
         async update(id, data) { navigations.push({id, ...data}); }, async remove(id) { removed.push(id); }}}});
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../extension/background.js'), 'utf8'), context);
-  return {context, local, session, navigations, created, removed, click: tab => click(tab), handle: (op, sender) => context.handle(op, sender)};
+  return {context, local, session, navigations, created, removed, click: tab => click(tab), handle: (op, sender) => context.handle(op, sender),
+    async complete(id, url) {update?.(id, {status:'complete'}, {url}); await new Promise(setImmediate);},
+    async close(id) {close(id); await new Promise(setImmediate);}};
 }
 const sender = (tab = 1, url = policy.HOME) => ({id: 'test-extension', frameId: 0, tab: {id: tab}, url});
 const settingsSender = () => sender(5, 'chrome-extension://test-extension/options.html');
@@ -264,6 +266,73 @@ test('successful course return clears cooldown and the active submission lease',
 });
 
 const INFO = policy.SITES.info.home, MAIL = policy.SITES.mails.home;
+const academicForm = 'https://id.tsinghua.edu.cn/do/off/ui/auth/login/form/fixture-academic/1?return=original';
+const academicText = '您即将登录\u00a0\u00a0\ue161\u00a0\u00a0综合教务系统\n用户密码登录';
+test('leaving academic SSO releases only its own pending submission, not a rejected authentication', async () => {
+  for (const outcome of ['left', 'closed', 'blocked']) {
+    const worker = background(), auth = sender(7, academicForm);
+    await worker.handle({op:'begin', site:'info'}, auth);
+    await worker.handle({op:'claim', site:'info', action:'submit-academic'}, auth);
+    await worker.complete(9, undefined);
+    await worker.complete(7, 'https://id.tsinghua.edu.cn/do/off/ui/auth/login/check');
+    assert.equal(worker.session.values.submitting.tabId, 7);
+    assert.ok(worker.local.values.retryAfter > Date.now());
+    if (outcome === 'blocked') await worker.handle({op:'stop', site:'info'}, auth);
+    if (outcome === 'closed') await worker.close(7);
+    else await worker.complete(7, undefined); // Chrome hides URLs outside the extension's hosts.
+    assert.equal(worker.session.values.submitting, undefined);
+    assert.equal(worker.local.values.retryAfter > Date.now(), outcome === 'blocked');
+    if (outcome === 'left') {
+      assert.notEqual(worker.session.values['tab:7']?.status, 'done');
+      assert.notEqual((await worker.handle({op:'begin',site:'info'},auth))?.status, 'running');
+      assert.equal((await worker.handle({op:'begin',site:'learn'},sender(8,FORM)))?.status, 'running');
+      worker.session.values['tab:7'].expires = Date.now() - 1;
+      assert.equal((await worker.handle({op:'begin',site:'info'},auth))?.status, 'running');
+    }
+  }
+});
+test('toolbar never replays a course rejection or redirects it to the portal', async () => {
+  const worker = background(undefined, undefined, {site:'info',applicationText:academicText});
+  await worker.click({id:7,url:'https://id.tsinghua.edu.cn/do/off/ui/auth/login/check'});
+  assert.deepEqual(worker.navigations, []);
+  assert.deepEqual(worker.session.values, {});
+});
+test('undergraduate course selection uses the portal switch and only its exact SSO application', () => {
+  assert.equal(policy.siteFor(academicForm, academicText), 'info');
+  for (const name of ['综合教务系统测试', '综合教务系统2', '其他综合教务系统', '本科生选课', '综合教务系统 测试']) {
+    assert.equal(policy.siteFor(academicForm, '您即将登录 ' + name), null);
+  }
+  const auth = {...snapshot(), url: academicForm, site: 'info', applicationText: academicText};
+  assert.equal(policy.submission(auth), 'submit');
+  assert.equal(policy.submission({...auth, challenge: true}), 'challenge');
+  assert.equal(policy.submission({...auth, action: 'https://other.test/'}), 'wrong-destination');
+  assert.equal(policy.siteFor('https://zhjwxk.cic.tsinghua.edu.cn/', academicText), null);
+});
+test('toolbar on course selection keeps the current authentication URL and tab even with automatic login off', async () => {
+  const site = policy.siteFor(academicForm, academicText);
+  const worker = background(storage({username:'test-user', automatic:true, siteAutomatic:{info:false}}),
+    undefined, {site, applicationText: academicText}, academicForm);
+  assert.equal(await worker.handle({op:'begin', site}, sender(7, academicForm)), null);
+  await worker.click({id:7, url:academicForm});
+  assert.deepEqual(worker.navigations.map(n => [n.id, n.url]), [[7, academicForm]]);
+  assert.equal(worker.created.length, 0);
+  const attempt = await worker.handle({op:'begin', site}, sender(7, academicForm));
+  assert.equal(attempt.manual, true);
+  assert.equal(worker.local.values.siteAutomatic.info, false);
+});
+test('course selection gets one independent submission after portal login and cannot claim a different site', async () => {
+  const worker = background();
+  const auth = sender(7, academicForm);
+  const claim = action => worker.handle({op:'claim', site:'info', action}, auth);
+  await worker.handle({op:'begin',site:'info'}, sender(7, FORM));
+  assert.equal(await claim('submit'), true);
+  assert.equal(await claim('submit-academic'), true);
+  assert.equal(await claim('submit-academic'), false);
+  assert.equal(worker.session.values.submitting.tabId, 7);
+  const other = background();
+  await other.handle({op:'begin',site:'learn'}, sender(8, FORM));
+  assert.equal(await other.handle({op:'claim',site:'learn',action:'submit-academic'}, sender(8, FORM)), false);
+});
 test('observed portal identity URL without a trailing /0 is an authentication form', () => {
   assert.equal(policy.kind('https://id.tsinghua.edu.cn/do/off/ui/auth/login/form/10000ea055dd8d81d09d5a1ba55d39ad'), 'form');
 });

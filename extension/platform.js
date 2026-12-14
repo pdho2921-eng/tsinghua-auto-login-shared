@@ -1,4 +1,4 @@
-/* Only presentation differs by OS. Website policy and credential routing remain shared. */
+/* Bundled builds pin the platform for setup text and platform-specific SSO support. */
 (() => {
   const isWindows = /^win/i.test(globalThis.navigator?.userAgentData?.platform || globalThis.navigator?.platform || '');
   const windows = {

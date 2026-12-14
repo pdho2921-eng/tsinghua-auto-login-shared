@@ -8,7 +8,7 @@ const policy = require('../extension/policy.js');
 
 // Observed: <form id="theform" method="post" action="/do/off/ui/auth/login/check">
 // <a class="btn btn-lg btn-primary btn-block" type="button" onclick="doLogin(); return false;">登录</a>
-for (const application of ['网络学堂2018', '清华大学信息门户', 'WEBVPN'])
+for (const application of ['网络学堂2018', '清华大学信息门户', 'WEBVPN', '综合教务系统'])
 for (const editingDuringClaim of [false, true]) test(`${application}: ` + (editingDuringClaim ? 'manual editing while awaiting a submit claim cancels submission' : 'real auth form with an anchor submit control is submitted once after filling'), async () => {
   const messages = [], clicks = [], listeners = new Map(); let interval, resolveClaim;
   const visible = {dispatchEvent() {}, getClientRects() { return [{}]; }};
@@ -25,7 +25,7 @@ for (const editingDuringClaim of [false, true]) test(`${application}: ` + (editi
     getElementById() { return null; }, createElement: element, addEventListener(type, handler) {listeners.set(type, handler);}};
   const window = {}; window.top = window;
   const context = vm.createContext({...contentGlobals, THU: policy, document, window, URL,
-    location: {href: 'https://id.tsinghua.edu.cn/do/off/ui/auth/login/form/fixture-app/0'},
+    location: {href: 'https://id.tsinghua.edu.cn/do/off/ui/auth/login/form/fixture-app/' + (application === '综合教务系统' ? '1' : '0')},
     getComputedStyle() { return {visibility: 'visible'}; }, setInterval(fn) { interval = fn; return 1; }, clearInterval() {},
     chrome: {runtime: {id: 'fixture-extension', async sendMessage(message) { messages.push(message); if (message.op === 'claim' && editingDuringClaim) return new Promise(resolve => {resolveClaim = resolve;}); if (message.op === 'get-credential') return {ok: true, username: 'fixture-user', password: 'synthetic-test-password'}; return message.op === 'begin' ? {status: 'running', expectedUsername: 'fixture-user'} : true; }}}
   });

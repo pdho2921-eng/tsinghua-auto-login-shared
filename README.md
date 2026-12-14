@@ -8,14 +8,16 @@
 
 | 系统 | 安装包 | 使用说明 | 测试情况 |
 | --- | --- | --- | --- |
-| Mac | [下载 Mac 安装包](https://github.com/pdho2921-eng/tsinghua-auto-login-shared/releases/download/v0.1.9-preview.1/tsinghua-auto-login-shared-macos.zip) | [Mac 使用说明](docs/MACOS.md) | 简单测试过本机和虚拟机上的 Chrome；Intel 芯片、旧版 macOS 和 Mac Edge 仍待反馈 |
+| Mac | [下载 Mac 安装包](https://github.com/pdho2921-eng/tsinghua-auto-login-shared/releases/download/v0.1.10-preview/tsinghua-auto-login-shared-macos.zip) | [Mac 使用说明](docs/MACOS.md) | 简单测试过本机和虚拟机上的 Chrome；Intel 芯片、旧版 macOS 和 Mac Edge 仍待反馈 |
 | Windows 11 x64 | [下载 Windows 安装包](https://github.com/pdho2921-eng/tsinghua-auto-login-shared/releases/download/v0.1.9-preview.1/tsinghua-auto-login-shared-windows-x64-test.zip) | [Windows 使用说明](docs/WINDOWS.md) | 简单测试过 Windows 11 + Edge；Windows 10 及以下版本、Windows Chrome 仍待反馈 |
 
 解压后，Mac 运行 `安装.command`，Windows 运行 `安装.exe`，再按自动打开的说明加载扩展、检查连接并保存账号密码。
 
 已有旧版时，直接运行新包中的安装文件即可更新。完成后，在浏览器扩展管理页重新加载扩展，再刷新学校网站。更新保留已保存的密码和自动登录开关。
 
-两份安装包各自只包含本系统适用的文件。完整版本说明和文件校验值见[本次发布页](https://github.com/pdho2921-eng/tsinghua-auto-login-shared/releases/tag/v0.1.9-preview.1)。安装程序尚未获得系统认可的发布者签名，遇到系统拦截时请查看对应使用说明；许可证和文件校验值不能代替可信签名。
+Mac 版 0.1.10 修复了从信息门户打开“本科生选课”后停在认证页的问题。学校在这里显示的应用名是“综合教务系统”。使用同一认证页的教务入口共用“信息门户”开关和清华账号。在该认证页点击工具栏图标，也会保留原来的选课去向。Windows 版保持不变。
+
+两份安装包各自只包含本系统适用的文件。版本说明和文件校验值见 [Mac 发布页](https://github.com/pdho2921-eng/tsinghua-auto-login-shared/releases/tag/v0.1.10-preview)和 [Windows 发布页](https://github.com/pdho2921-eng/tsinghua-auto-login-shared/releases/tag/v0.1.9-preview.1)。安装程序尚未获得系统认可的发布者签名，遇到系统拦截时请查看对应使用说明。许可证和文件校验值不能代替可信签名。
 
 ## 问题反馈
 

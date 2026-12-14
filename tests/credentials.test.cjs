@@ -159,13 +159,20 @@ test('settings cannot request arbitrary roles or use a get operation', async () 
   assert.equal(h.calls.length, 0);
 });
 
-test('WEBVPN may follow portal submission, but each application is read and submitted at most once', async () => {
+for (const [application, action] of [['WEBVPN', 'submit-webvpn'], ['综合教务系统', 'submit-academic']])
+test(application + ' may follow portal submission, but each application is read and submitted at most once', async () => {
   const h = harness(); h.state.site='info'; h.snapshot.site='info';
-  h.snapshot.applicationText='您即将登录 WEBVPN'; h.state.steps.submit=true;
+  h.snapshot.applicationText='您即将登录 ' + application; h.state.steps.submit=true;
   assert.equal((await h.read()).ok,true);
   Object.assign(h.snapshot,{username:'fixture-user',passwordReady:true});
   assert.equal(await h.ready(),true);
-  h.state.steps['submit-webvpn']=true;
+  h.state.steps[action]=true;
   assert.equal((await h.read()).ok,false);
   assert.equal(await h.ready(),false);
+});
+test('switching from the course selection form to another portal app during retrieval cancels filling', async () => {
+  const h = harness(); h.state.site = h.snapshot.site = 'info';
+  h.snapshot.applicationText = '您即将登录 综合教务系统';
+  h.during(() => { h.snapshot.applicationText = '您即将登录 清华大学信息门户'; });
+  assert.equal((await h.read()).error, 'changed-page');
 });

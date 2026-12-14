@@ -1,4 +1,4 @@
-importScripts('policy.js', 'platform.js', 'native.js', 'credentials.js');
+importScripts('platform.js', 'policy.js', 'native.js', 'credentials.js');
 // Ordinary settings remain inaccessible to website content scripts.
 void chrome.storage.local.setAccessLevel?.({accessLevel: 'TRUSTED_CONTEXTS'});
 const TTL = 120_000;
@@ -81,7 +81,7 @@ async function handle(message, sender) {
       await badge(tabId, '!', THUNative.errors['not-found']);
       return {status: 'unconfigured'};
     }
-    if (!state || state.status === 'done' || (['blocked', 'timeout'].includes(state.status) && state.expires <= Date.now() && settings.retryAfter <= Date.now())) {
+    if (!state || state.status === 'done' || (['blocked', 'timeout', 'left-sso'].includes(state.status) && state.expires <= Date.now() && settings.retryAfter <= Date.now())) {
       const eligible = !!site && (['learn', 'entry', 'info', 'webvpn', 'mail-login', 'mail-app'].includes(page) || page === 'form');
       if (!eligible || !settings.automatic || settings.pausedSites[site] || (site === 'learn' && settings.paused) || settings.retryAfter > Date.now()) return null;
       state = fresh(site);
@@ -98,15 +98,18 @@ async function handle(message, sender) {
   if (message.op === 'claim') {
     if (!site || !state || (state.site || 'learn') !== site || !THU.actionAllowed(page, message.action)) return false;
     if (!state.manual && !THU.automaticAllowed(site, settings)) return false;
-    if (message.action === 'submit-webvpn' && site !== 'info') return false;
+    if (['submit-webvpn', 'submit-academic'].includes(message.action) && site !== 'info') return false;
     const next = THU.claim(state, message.action, Date.now());
     if (!next) return false;
     // Commit before clicking. Survives navigation, service-worker sleep, and concurrent messages.
-    if (['submit', 'submit-webvpn'].includes(message.action)) {
+    if (['submit', 'submit-webvpn', 'submit-academic'].includes(message.action)) {
       const active = await chrome.storage.session.get('submitting');
       if (active.submitting && active.submitting.until > Date.now() && active.submitting.tabId !== tabId) return false;
-      await chrome.storage.session.set({submitting: {tabId, until: Date.now() + TTL}});
-      await chrome.storage.local.set({retryAfter: Date.now() + COOLDOWN});
+      const retryAfter = Date.now() + COOLDOWN;
+      const submitting = {tabId, until: Date.now() + TTL};
+      if (message.action === 'submit-academic') submitting.academicRetryAfter = retryAfter;
+      await chrome.storage.session.set({submitting});
+      await chrome.storage.local.set({retryAfter});
     }
     await chrome.storage.session.set({[storageKey]: next});
     return true;
@@ -130,7 +133,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   serial(() => handle(message, sender)).then(reply).catch(() => reply(null));
   return true;
 });
-chrome.action.onClicked.addListener(tab => serial(async () => {
+async function handleToolbarClick(tab) {
   if (!Number.isInteger(tab?.id) || tab.id < 0) return;
   let tabURL = tab.url;
   if (!tabURL) {
@@ -147,14 +150,39 @@ chrome.action.onClicked.addListener(tab => serial(async () => {
     else { await badge(tab.id, '', '认证页面仍在加载；请稍后再次点击'); return; }
   }
   if (!site) return;
+  const target = THU.restartURL(tabURL, site, context?.applicationText);
+  if (!target) return;
+  const academic = THU.authApplication(context?.applicationText) === '综合教务系统';
+  if (academic) {
+    const previous = (await chrome.storage.session.get(key(tab.id)))[key(tab.id)];
+    if (previous?.status === 'running' && previous.expires > Date.now() && previous.steps['submit-academic']) return;
+  }
   const settings = await chrome.storage.local.get({username: '', mailUsername: '', pausedSites: {}});
   if (!THU.credentialFor(site, settings).username) return chrome.runtime.openOptionsPage();
   await chrome.storage.local.set({paused: false, pausedSites: {...settings.pausedSites, [site]: false}, retryAfter: 0});
   await chrome.storage.session.set({[key(tab.id)]: fresh(site, true)});
-  await badge(tab.id, '', `正在重新进入${THU.SITES[site].name}`);
-  await chrome.tabs.update(tab.id, {url: THU.restartURL(tabURL, site, context?.applicationText), active: true});
-}).catch(() => {}));
+  await badge(tab.id, '', `正在重新进入${academic ? '综合教务系统' : THU.SITES[site].name}`);
+  await chrome.tabs.update(tab.id, {url: target, active: true});
+}
+chrome.action.onClicked.addListener(tab => serial(() => handleToolbarClick(tab)).catch(() => {}));
+// Course pages are outside our host permissions. End only this attempt when
+// its tab leaves SSO. We cannot infer that the destination actually logged in.
+async function leaveAcademicSSO(id) {
+  const {submitting} = await chrome.storage.session.get('submitting');
+  if (submitting?.tabId !== id || !submitting.academicRetryAfter) return;
+  const state = (await chrome.storage.session.get(key(id)))[key(id)];
+  if (state?.status !== 'running' || !state.steps['submit-academic']) return;
+  await chrome.storage.session.set({[key(id)]: {...state, status: 'left-sso'}});
+  await releaseSubmission(id);
+  const {retryAfter} = await chrome.storage.local.get('retryAfter');
+  if (retryAfter === submitting.academicRetryAfter) await chrome.storage.local.set({retryAfter: 0});
+}
+if (!THUPlatform.isWindows) chrome.tabs.onUpdated.addListener((id, change, tab) => {
+  if (change.status !== 'complete' || tab.url?.startsWith('https://id.tsinghua.edu.cn/')) return;
+  void serial(() => leaveAcademicSSO(id));
+});
 chrome.tabs.onRemoved.addListener(id => { void serial(async () => {
+  if (!THUPlatform.isWindows) await leaveAcademicSSO(id);
   await chrome.storage.session.remove(key(id));
   const active = await chrome.storage.session.get('submitting');
   if (active.submitting?.tabId === id) await chrome.storage.session.remove('submitting');
